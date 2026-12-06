@@ -156,7 +156,7 @@ p(\text{下一個 token} = v) = \frac{e^{z_v}}{\sum_{u} e^{z_u}}
 2. **算損失（loss）**：模型給正確答案的機率越低，loss 越大。最常用的是交叉熵（cross-entropy，CE）：
 
    ```math
-   \mathcal{L}_{\text{CE}} = -\frac{1}{N}\sum_{t=1}^{N} \log p_\theta(x_t \mid x_{<t})
+   \mathcal{L}_{\text{CE}} = -\frac{1}{N}\sum_{t=1}^{N} \log p_\theta(x_t \mid x_{\lt t})
    ```
 3. **反向傳播**：算出每個權重往哪個方向調、loss 會變小（梯度）。
 4. **更新**：每個權重朝那個方向移動一小步，步伐大小叫 **學習率**。
