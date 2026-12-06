@@ -1,0 +1,23 @@
+diff --git a/scripts/distill_qwen4_35b_traces.py b/scripts/distill_qwen4_35b_traces.py
+index 0d34440..6a8a479 100644
+--- a/scripts/distill_qwen4_35b_traces.py
++++ b/scripts/distill_qwen4_35b_traces.py
+@@ -156,6 +156,8 @@ def main() -> None:
+     ap.add_argument("--min-think-chars", type=int, default=400, help="Drop degenerate ultra-short <think> traces")
+     ap.add_argument("--seed", type=int, default=42)
+     ap.add_argument("--dry-run-pool", action="store_true", help="Assemble & zero-contamination-audit prompt pool without GPU")
++    ap.add_argument("--num-shards", type=int, default=1, help="多機平行：總分片數")
++    ap.add_argument("--shard-index", type=int, default=0, help="多機平行：本機分片編號 (0-based)")
+     args = ap.parse_args()
+ 
+     out_path = Path(args.out)
+@@ -171,6 +173,9 @@ def main() -> None:
+         seed=args.seed,
+     )
+     print(f"[distill_qwen4_35b] Clean prompt pool ready: {json.dumps(pool_stats)}", flush=True)
++    if args.num_shards > 1:
++        pool = pool[args.shard_index :: args.num_shards]
++        print(f"[distill_qwen4_35b] shard {args.shard_index}/{args.num_shards}: {len(pool)} prompts", flush=True)
+     if args.dry_run_pool:
+         return
+ 
