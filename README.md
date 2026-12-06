@@ -1,11 +1,28 @@
-# 用 4 台 DGX Spark 從原版 Qwen4-35B-A3B 訓練 Looped Transformer
+# 用 4 台 DGX Spark 把原版 Qwen4-35B-A3B 微調成 Looped Transformer
 
-> 🚧 **進行中**：資料生成已完成約 98%，接下來是 anchors、訓練、評測，每完成一步就更新這份文件。
+> 🚧 **進行中**：資料生成已完成約 98%，接下來是 anchors、SFT 微調、評測，每完成一步就更新這份文件。
 
 目標是重現 HuggingFace 上的 [`sliderforthewin/Looped-Qwen4-35B-A3B`](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B)：
 - 從原版 `Qwen/Qwen4-35B-A3B-FP8` 出發。
 - 讓模型中段的層「重複跑 2～3 圈」，用更多計算換取更深的推理。
 - 原模型權重一律不動。
+
+**這是什麼類型的訓練？** 這是 **SFT（監督式微調）**，而且是只訓練外掛小元件的**參數高效微調（PEFT）**，不是從頭訓練模型。
+
+| 類型 | 做什麼 | 本專案 |
+|---|---|---|
+| 預訓練 | 從隨機權重開始，用大量文字訓練出一個模型 | ✗ |
+| 全參數微調 | 拿現成模型，所有權重都一起調 | ✗ |
+| **SFT + PEFT** | 拿現成模型，原權重凍結，只訓練外掛的小元件，用「題目＋標準答案」的資料監督它 | **✓** |
+| 強化學習（RL/RLVR） | 讓模型自己作答，按對錯給獎勵 | ✗（原作者另有 `train_v3_rlvr.py`，本專案沒用） |
+
+流程分成兩個階段：
+- **產生 SFT 資料**（`distill_qwen4_35b_traces.py`）：題目來自公開資料集，答案由原版 Qwen4 自己生成，再用執行驗證篩選。這個「多次生成、只留驗證通過的」的做法叫 rejection sampling，這一步本身不訓練任何東西。
+- **SFT 微調**（`train_fp8_sft.py`）：損失函數除了一般的交叉熵，還加了蒸餾常用的 KL 項，所以嚴格說是「SFT + 蒸餾損失」。
+
+先 rejection sampling 再 SFT 的組合，學術上叫 RFT（rejection-sampling fine-tuning）。
+
+工作區入口和混合器是全新加進去的元件，從零（初始化為 0）開始學，但因為原模型是現成、凍結的，整體仍然是在現成模型上做微調。
 
 原作者的程式碼在 [jasontitus/loopedqwen](https://github.com/jasontitus/loopedqwen) 和 [jasontitus/loopedqwen-next](https://github.com/jasontitus/loopedqwen-next)。原作者在雲端的 H200 上訓練，本專案改在家裡 4 台 NVIDIA DGX Spark（GB10）上完成，並把整個過程完整記錄下來。
 
@@ -217,7 +234,7 @@ T=1 對照組（見第 8 節）也會一起學到 DeepSeek 的風格，最可能
 2. **計算量**：240 步 × 梯度累積 4 × 8,192 token，同一筆資料會被看到好幾次。每次都省掉 12 層的前向計算，以及 PLE 查表和 N-gram 卷積。
 3. **anchor 也是迴圈的原點**：工作區入口每一圈都會參考它，也就是第 3 節說的「這一圈的原始起點」。
 
-代價是硬碟空間：約 1,600 筆資料，上百 GB。這也是選 JoshDGX5（2.9 TB）當主訓練機的原因。
+代價是硬碟空間：約 1,600 筆資料，上百 GB。這也是選 JoshDGX5（2.9 TB）當主要的微調機器的原因。
 
 ### 6. 損失函數
 
@@ -268,7 +285,7 @@ T=1 對照組（見第 8 節）也會一起學到 DeepSeek 的風格，最可能
 | 對照組（T=1 微調）− 原模型 | 光是微調帶來的進步 |
 | **looped T=3 − 對照組** | **迴圈本身真正的貢獻** |
 
-只有 looped 版本**明顯贏過對照組**，才能說「多想幾圈」有效；如果打平，就表示進步全來自資料。這就是主訓練（JoshDGX5）和對照組（joshdgx3）要同時跑的原因。
+只有 looped 版本**明顯贏過對照組**，才能說「多想幾圈」有效；如果打平，就表示進步全來自資料。這就是主實驗（JoshDGX5）和對照組（joshdgx3）要同時跑的原因。
 
 ### 9. 名詞解釋
 
@@ -300,7 +317,7 @@ T=1 對照組（見第 8 節）也會一起學到 DeepSeek 的風格，最可能
 | joshdgx | 10.20.0.11 / 8.11 | 資料生成分片 0、評測、平常跑 vLLM 服務 |
 | joshdgx2 | 10.20.0.12 / 2.12 | 資料生成分片 1、冒煙測試 |
 | joshdgx3 | 10.20.2.13 / 4.13 | 資料生成分片 2、對照組訓練 |
-| JoshDGX5 | 10.20.4.14 / 8.15 | 資料生成分片 3、存 anchors、主訓練（硬碟 2.9 TB） |
+| JoshDGX5 | 10.20.4.14 / 8.15 | 資料生成分片 3、存 anchors、主實驗 SFT 微調（硬碟 2.9 TB） |
 
 - 每台：NVIDIA GB10（sm_121）、121 GB CPU/GPU 統一記憶體、aarch64、Ubuntu 24.04。
 - 四台用 ConnectX-7 200G 接成環狀：`joshdgx ═ dgx2 ═ dgx3 ═ dgx5 ═ joshdgx`。
@@ -316,7 +333,7 @@ T=1 對照組（見第 8 節）也會一起學到 DeepSeek 的風格，最可能
 | 4. 合併資料、再做一次污染檢查 | JoshDGX5 | ⏳ |
 | 5. 訓練程式預檢（FP8 Triton kernel 在 GB10 上能否執行） | JoshDGX5 | ⏳ |
 | 6. 切分 sup/ret/val、存 Boundary-12 anchors | JoshDGX5 | ⏳ |
-| 7. 主訓練（T=2/3）＋對照組（T=1） | JoshDGX5 ＋ joshdgx3 | ⏳ |
+| 7. SFT 微調：主實驗（T=2/3）＋對照組（T=1） | JoshDGX5 ＋ joshdgx3 | ⏳ |
 | 8. 評測：T=1 / T=2 / T=3 / 對照組 / 原作者權重 | 四台分工 | ⏳ |
 
 ---
