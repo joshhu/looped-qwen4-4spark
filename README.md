@@ -386,13 +386,33 @@ T=1 對照組（見第 8 節）也會一起學到 DeepSeek 的風格，最可能
 | 0 | joshdgx | 830 | 249 |
 | 1 | joshdgx2 | 825 | 254 |
 | 2 | joshdgx3 | 832 | 260 |
-| 3 | JoshDGX5 | 續跑中 | |
+| 3 | JoshDGX5 | 合計 1,123 筆（續跑完成） | |
 
 ![四台狀態](images/05_four_nodes.png)
 
 **插曲**：JoshDGX5 跑到第 768/996 題時，vLLM 的 EngineCore 收到 SIGTERM 退出，但主程式卡住沒結束，所以只看錯誤字眼的監控沒抓到。
 - 此時已存下 972 筆資料，程式支援續跑，重新啟動後顯示 `Resuming with 972 existing records`。
 - 監控改成也會檢查「紀錄超過 50 分鐘沒更新」。
+
+#### 6. 合併資料、再次污染檢查
+
+- 四台資料集中到 JoshDGX5，去重後 4,373 筆：思考 3,360、直答 1,013。
+- 再跑一次污染檢查，刪掉 2 筆（HumanEval 的 `is_palindrome`），剩 4,371 筆，`ZERO-CONTAMINATION AUDIT PASS`。
+
+![合併後污染檢查](images/06_merged_contamination_audit.png)
+
+#### 7. Boundary-12 anchors（JoshDGX5）
+
+- 1,600 筆、2,374,880 個 token（sup 1,272 / ret 280 / val 48），約 2,350 tok/s，17 分鐘，共 37 GB。
+- 複製到 joshdgx3 時第一次失敗：容器以 root 寫檔，一般使用者讀不到；用容器 `chmod -R a+rX` 後重來。
+- 走 JoshDGX5 ↔ joshdgx3 的 200G 直連，37 GB 只花 85 秒（約 455 MB/s）。
+
+![anchors](images/07_anchors.png)
+
+#### 8. 開始訓練
+
+- 主訓練（T=2/3）：JoshDGX5，`run_train.sh … sft`
+- T=1 對照組：joshdgx3，`run_train.sh … control --control-t1`
 
 *（待續）*
 
